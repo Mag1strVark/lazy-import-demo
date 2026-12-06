@@ -1,22 +1,94 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import {
+  createElement,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+} from 'react';
 import { loadModule, type LazyLoaders } from './lazy';
 
 /** Публичные компоненты, построенные по реестру загрузчиков. */
 type ComponentExports<S extends LazyLoaders> = {
   [K in keyof S]: S[K] extends () => Promise<infer C>
     ? C extends ComponentType<any>
-      ? LazyExoticComponent<C>
+      ? ComponentType<ComponentProps<C>>
       : never
     : never;
 };
+
+type AnyComponent = ComponentType<any>;
+
+/**
+ * Создаёт компонент, который сам запускает загрузку модуля и показывает
+ * заглушку до её завершения.
+ *
+ * В отличие от `React.lazy`, такой компонент не приостанавливает рендер через
+ * `Suspense`: загрузка начинается в эффекте, а после успешного импорта
+ * компонент перерисовывается. Ошибка пробрасывается в ближайшую границу
+ * ошибок, поэтому её можно обработать на уровне приложения.
+ *
+ * @param key - Имя компонента для текста загрузки.
+ * @param loadComponent - Загрузчик компонента.
+ * @returns Компонент-обёртка с тем же контрактом пропсов.
+ */
+function createLazyComponent(
+  key: string,
+  loadComponent: () => Promise<AnyComponent>,
+): AnyComponent {
+  let resolvedComponent: AnyComponent | null = null;
+
+  return function LazyComponent(props: any) {
+    const [Component, setComponent] = useState<AnyComponent | null>(
+      () => resolvedComponent,
+    );
+    const [error, setError] = useState<unknown>(null);
+
+    useEffect(() => {
+      if (Component) {
+        return;
+      }
+
+      let active = true;
+
+      loadModule(loadComponent).then(
+        (loadedComponent) => {
+          resolvedComponent = loadedComponent;
+
+          if (active) {
+            setComponent(() => loadedComponent);
+          }
+        },
+        (reason: unknown) => {
+          if (active) {
+            setError(reason);
+          }
+        },
+      );
+
+      return () => {
+        active = false;
+      };
+    }, [Component, loadComponent]);
+
+    if (error) {
+      throw error;
+    }
+
+    if (!Component) {
+      return createElement('p', { className: 'status' }, `Загрузка ${key}…`);
+    }
+
+    return createElement(Component, props);
+  };
+}
 
 /**
  * Создаёт ленивую библиотеку React-компонентов с кэшированием загруженных
  * модулей.
  *
- * Каждый компонент становится `React.lazy`-компонентом. Успешные загрузки
- * кэшируются, а ошибки удаляются из кэша, чтобы следующий вызов мог повторить
- * загрузку.
+ * Каждый компонент загружает свой модуль при первом рендере и не требует
+ * `Suspense` в месте использования. Успешные загрузки кэшируются, а ошибки
+ * удаляются из кэша, чтобы следующий вызов мог повторить загрузку.
  *
  * @template S - Реестр загрузчиков компонентов.
  * @param spec - Ленивые компоненты.
@@ -29,6 +101,9 @@ type ComponentExports<S extends LazyLoaders> = {
  * });
  *
  * const { Button } = components;
+ *
+ * // Suspense не нужен:
+ * <Button>Готово</Button>;
  */
 export function createLazyComponents<const S extends LazyLoaders>(
   spec: S,
@@ -37,11 +112,8 @@ export function createLazyComponents<const S extends LazyLoaders>(
   const libraryExports = {} as ComponentExports<S>;
 
   for (const key of keys) {
-    const loadComponent = spec[key] as () => Promise<ComponentType<any>>;
-    const LazyComponent = lazy(() => {
-      const promise = loadModule(loadComponent);
-      return promise.then((Component) => ({ default: Component }));
-    });
+    const loadComponent = spec[key] as () => Promise<AnyComponent>;
+    const LazyComponent = createLazyComponent(key, loadComponent);
 
     (libraryExports as Record<string, unknown>)[key] = LazyComponent;
   }

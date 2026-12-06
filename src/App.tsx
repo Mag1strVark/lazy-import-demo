@@ -1,6 +1,5 @@
 import {
   Component,
-  Suspense,
   useState,
   type ReactNode,
 } from 'react';
@@ -78,34 +77,38 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [demoClicks, setDemoClicks] = useState(0);
 
-  async function loadFormatBytes() {
+  function loadFormatBytes() {
     setError(null);
 
-    try {
-      const value = await formatBytes(DEMO_BYTES);
-      setView({
-        kind: 'text',
-        title: `formatBytes(${DEMO_BYTES})`,
-        value,
-      });
-    } catch (reason) {
-      setError(errorMessage(reason));
-    }
+    formatBytes(DEMO_BYTES, {
+      onSuccess(value) {
+        setView({
+          kind: 'text',
+          title: `formatBytes(${DEMO_BYTES})`,
+          value,
+        });
+      },
+      onError(reason) {
+        setError(errorMessage(reason));
+      },
+    });
   }
 
-  async function loadFormatDate() {
+  function loadFormatDate() {
     setError(null);
 
-    try {
-      const value = await formatDate(DEMO_DATE);
-      setView({
-        kind: 'text',
-        title: 'formatDate(05.12.2026)',
-        value,
-      });
-    } catch (reason) {
-      setError(errorMessage(reason));
-    }
+    formatDate(DEMO_DATE, {
+      onSuccess(value) {
+        setView({
+          kind: 'text',
+          title: 'formatDate(05.12.2026)',
+          value,
+        });
+      },
+      onError(reason) {
+        setError(errorMessage(reason));
+      },
+    });
   }
 
   function loadComponent(key: ComponentName) {
@@ -179,19 +182,15 @@ export default function App() {
                 <p className="result-value">{view.value}</p>
               ) : (
                 <LazyErrorBoundary key={view.title}>
-                  <Suspense
-                    fallback={<p className="status">Загрузка {view.title}…</p>}
-                  >
-                    {view.title === 'Chart' ? (
-                      <Chart />
-                    ) : (
-                      <Button
-                        onClick={() => setDemoClicks((count) => count + 1)}
-                      >
-                        Кнопка из библиотеки · нажатий: {demoClicks}
-                      </Button>
-                    )}
-                  </Suspense>
+                  {view.title === 'Chart' ? (
+                    <Chart />
+                  ) : (
+                    <Button
+                      onClick={() => setDemoClicks((count) => count + 1)}
+                    >
+                      Кнопка из библиотеки · нажатий: {demoClicks}
+                    </Button>
+                  )}
                 </LazyErrorBoundary>
               )}
             </>
